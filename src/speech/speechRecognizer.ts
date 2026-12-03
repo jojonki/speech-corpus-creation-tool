@@ -197,6 +197,7 @@ export class ContinuousSpeechListener {
   private allFinalParts: string[] = [];
   private consumedFinalCount = 0;
   private interimText = '';
+  private generation = 0;
   private onUpdate?: (currentUtteranceText: string) => void;
   private onError?: (errorCode: string) => void;
   private restartTimer: number | null = null;
@@ -230,6 +231,7 @@ export class ContinuousSpeechListener {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) return;
 
+    const myGen = ++this.generation;
     const rec = new Ctor();
     rec.lang = this.lang;
     rec.continuous = true;
@@ -237,6 +239,8 @@ export class ContinuousSpeechListener {
     rec.maxAlternatives = 1;
 
     rec.onresult = (event) => {
+      // Ignore any stale delayed callbacks from a previous utterance's session
+      if (myGen !== this.generation || !this.active) return;
       this.lastError = null;
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -253,6 +257,7 @@ export class ContinuousSpeechListener {
     };
 
     rec.onerror = (event) => {
+      if (myGen !== this.generation || !this.active) return;
       if (event.error !== 'no-speech' && event.error !== 'aborted') {
         this.lastError = event.error;
         this.onError?.(event.error);
@@ -260,11 +265,14 @@ export class ContinuousSpeechListener {
     };
 
     rec.onend = () => {
+      if (myGen !== this.generation) return;
       this.recognition = null;
       if (this.active) {
         this.restartTimer = window.setTimeout(() => {
-          this.launchInstance();
-        }, 120);
+          if (myGen === this.generation && this.active) {
+            this.launchInstance();
+          }
+        }, 80);
       }
     };
 
@@ -283,7 +291,7 @@ export class ContinuousSpeechListener {
 
   /**
    * Waits for Web Speech API to finalize or stabilize the current utterance transcript,
-   * then consumes it so the next line starts clean.
+   * then completely resets the recognition session so no previous utterance ever carries over.
    */
   async consumeUtteranceText(maxWaitMs = 1200): Promise<string> {
     const start = performance.now();
@@ -292,7 +300,6 @@ export class ContinuousSpeechListener {
 
     while (performance.now() - start < maxWaitMs) {
       const current = this.getCurrentUtteranceText();
-      // If we got a finalized result, return immediately
       if (this.allFinalParts.length > this.consumedFinalCount && current.length > 0) {
         break;
       }
@@ -300,27 +307,52 @@ export class ContinuousSpeechListener {
         lastSeen = current;
         stableSince = performance.now();
       } else if (current.length > 0 && performance.now() - stableSince >= 350) {
-        // Interim text has stabilized for 350ms -> good enough to evaluate
         break;
       }
       await new Promise((r) => window.setTimeout(r, 70));
     }
 
     const result = this.getCurrentUtteranceText();
-    this.consumedFinalCount = this.allFinalParts.length;
-    this.interimText = '';
-    this.onUpdate?.('');
+    this.clearBuffer();
     return result;
   }
 
+  /**
+   * Hard-resets the underlying Web Speech API instance with a new generation token
+   * so delayed final results from the previous sentence cannot bleed into the next one.
+   */
   clearBuffer(): void {
-    this.consumedFinalCount = this.allFinalParts.length;
+    this.generation++;
+    if (this.restartTimer !== null) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
+    if (this.recognition) {
+      const old = this.recognition;
+      this.recognition = null;
+      try {
+        old.abort();
+      } catch {
+        // ignore
+      }
+    }
+    this.allFinalParts = [];
+    this.consumedFinalCount = 0;
     this.interimText = '';
     this.onUpdate?.('');
+
+    if (this.active) {
+      this.restartTimer = window.setTimeout(() => {
+        if (this.active) {
+          this.launchInstance();
+        }
+      }, 60);
+    }
   }
 
   stop(): void {
     this.active = false;
+    this.generation++;
     if (this.restartTimer !== null) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;

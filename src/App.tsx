@@ -225,6 +225,7 @@ export default function App() {
     stopPlayback();
     setTakeCount(0);
     setSpeechErrorCode(null);
+    setLiveTranscript('');
   }, [safeIndex, stopPlayback]);
 
   const playItemAudio = useCallback(
@@ -673,7 +674,9 @@ export default function App() {
                 });
               }
             } finally {
-              continuousSpeechRef.current.clearBuffer();
+              if (!(projectRef.current.settings.enableSpeechCheck && speechSupported)) {
+                continuousSpeechRef.current.clearBuffer();
+              }
               continuousVadRef.current.setPaused(false);
             }
           },
