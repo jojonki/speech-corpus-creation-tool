@@ -19,7 +19,7 @@ import { RecordingStage } from './components/RecordingStage';
 import { ScriptListSidebar } from './components/ScriptListSidebar';
 import { SettingsModal } from './components/SettingsModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
-import { PRESET_PACKS } from './data/presets';
+import { DEFAULT_SCRIPT_VERSION, PRESET_PACKS } from './data/presets';
 import {
   ContinuousSpeechListener,
   isSpeechRecognitionSupported,
@@ -60,13 +60,33 @@ function createDefaultProject(): CorpusProject {
   const now = new Date().toISOString();
   return {
     id: `proj_${Date.now()}`,
-    name: '日本語音声コーパス',
+    name: 'AIエージェント指示コーパス',
     speaker: 'speaker_01',
     createdAt: now,
     updatedAt: now,
     items: starter.items.map((it) => ({ ...it, status: 'pending' })),
     settings: { ...DEFAULT_SETTINGS },
+    scriptVersion: DEFAULT_SCRIPT_VERSION,
   };
+}
+
+/** Speech check missed, but close enough that it may just be a recognition error. */
+const PARTIAL_MATCH_MIN_SIMILARITY = 50;
+/** Pause allowed inside a take before it is closed (script not yet matched). */
+const HANDS_FREE_END_SILENCE_MS = 1300;
+/** Pause that closes the take once recognition matches the script. */
+const MATCHED_END_SILENCE_MS = 350;
+function isPartialMatch(
+  qualityOk: boolean,
+  recognition: { verdict: string; similarity: number } | undefined,
+): boolean {
+  return (
+    qualityOk &&
+    !!recognition &&
+    recognition.verdict !== 'pass' &&
+    recognition.verdict !== 'unavailable' &&
+    recognition.similarity >= PARTIAL_MATCH_MIN_SIMILARITY
+  );
 }
 
 function formatTimeHHMMSS(date = new Date()): string {
@@ -124,6 +144,13 @@ export default function App() {
   const timerRef = useRef<number | null>(null);
   const playRafRef = useRef<number | null>(null);
   const spaceHeldRef = useRef<boolean>(false);
+  const vadPausedForPlaybackRef = useRef<boolean>(false);
+  // Hands-free: after a usable take, stop listening until the user decides (Enter / R).
+  const awaitingDecisionRef = useRef<boolean>(false);
+  const stopHandsFreeRef = useRef<() => void>(() => {});
+  const playAfterSegmentRef = useRef<string | null>(null);
+  const playItemAudioRef = useRef<(itemId: string) => Promise<void>>(async () => {});
+  const handsFreeActiveRef = useRef<boolean>(false);
 
   const speechSupported = isSpeechRecognitionSupported();
   const folderSupported = isLocalFolderSupported();
@@ -145,7 +172,15 @@ export default function App() {
   useEffect(() => {
     let active = true;
     (async () => {
-      const saved = await loadProjectFromDb();
+      let saved = await loadProjectFromDb();
+      if (saved && saved.scriptVersion !== DEFAULT_SCRIPT_VERSION) {
+        // One-time reset: discard old takes and switch to the new default script.
+        await clearAllAudioFromDb();
+        saved = {
+          ...createDefaultProject(),
+          settings: { ...DEFAULT_SETTINGS, ...saved.settings },
+        };
+      }
       if (active && saved && saved.items.length > 0) {
         setProject({
           ...saved,
@@ -189,6 +224,7 @@ export default function App() {
 
   projectRef.current = project;
   safeIndexRef.current = safeIndex;
+  handsFreeActiveRef.current = handsFreeActive;
   folderHandleRef.current = folderHandle;
 
   // Cleanup continuous listener on unmount
@@ -218,6 +254,12 @@ export default function App() {
     }
     setIsPlaying(false);
     setPlaybackProgress(0);
+    if (vadPausedForPlaybackRef.current) {
+      vadPausedForPlaybackRef.current = false;
+      // Drop anything the recognizer heard from the speaker, then resume listening.
+      continuousSpeechRef.current.clearBuffer();
+      if (!awaitingDecisionRef.current) continuousVadRef.current.setPaused(false);
+    }
   }, []);
 
   // Stop playback & reset per-item take counter when switching items
@@ -226,6 +268,13 @@ export default function App() {
     setTakeCount(0);
     setSpeechErrorCode(null);
     setLiveTranscript('');
+    if (awaitingDecisionRef.current) {
+      // Moved to another script: start listening for it.
+      awaitingDecisionRef.current = false;
+      continuousSpeechRef.current.clearBuffer();
+      continuousVadRef.current.setPaused(false);
+      setHandsFreeFeedback(null);
+    }
   }, [safeIndex, stopPlayback]);
 
   const playItemAudio = useCallback(
@@ -237,6 +286,11 @@ export default function App() {
         return;
       }
 
+      if (handsFreeActiveRef.current) {
+        // Don't let the playback be captured as a new take.
+        vadPausedForPlaybackRef.current = true;
+        continuousVadRef.current.setPaused(true);
+      }
       const url = URL.createObjectURL(blob);
       audioUrlRef.current = url;
       const audio = new Audio(url);
@@ -265,6 +319,8 @@ export default function App() {
     },
     [stopPlayback, showToast],
   );
+
+  playItemAudioRef.current = playItemAudio;
 
   const handleTogglePlay = useCallback(() => {
     if (!currentItem?.recording) return;
@@ -481,7 +537,10 @@ export default function App() {
 
     if (overallPass && project.settings.autoAdvanceOnPass) {
       setCurrentIndex((idx) => Math.min(project.items.length - 1, idx + 1));
-    } else if (project.settings.autoPlayAfterRecord) {
+    } else if (
+      project.settings.autoPlayAfterRecord ||
+      isPartialMatch(processed.quality.passed, recognition)
+    ) {
       playItemAudio(targetId);
     }
   }, [
@@ -519,6 +578,8 @@ export default function App() {
 
   // Stop Hands-Free Continuous Recording
   const stopHandsFree = useCallback(() => {
+    awaitingDecisionRef.current = false;
+    handsFreeActiveRef.current = false;
     continuousVadRef.current.stop();
     continuousSpeechRef.current.stop();
     setHandsFreeActive(false);
@@ -527,10 +588,12 @@ export default function App() {
     setLiveMetrics(null);
     setLiveTranscript('');
   }, []);
+  stopHandsFreeRef.current = stopHandsFree;
 
   // Start Hands-Free Continuous Recording (Always-on PCM + VAD + Speech Match + Auto-Advance)
   const startHandsFree = useCallback(async () => {
     if (handsFreeActive || isRecording) return;
+    awaitingDecisionRef.current = false;
     stopPlayback();
     setLiveTranscript('');
     setHandsFreeFeedback(null);
@@ -544,13 +607,19 @@ export default function App() {
           inputGainDb: cfg.inputGainDb,
           autoGainControl: cfg.autoGainControl,
           silenceThresholdDb: cfg.silenceThresholdDb,
-          endSilenceMs: 1000,
+          endSilenceMs: HANDS_FREE_END_SILENCE_MS,
           minSpeechMs: 250,
           preRollMs: 400,
         },
         {
           onMetrics: (metrics) => setLiveMetrics(metrics),
-          onStateChange: (st) => setHandsFreeVadState(st),
+          onStateChange: (st) => {
+            setHandsFreeVadState(st);
+            // New take: wait patiently for pauses until the script is recognised.
+            if (st === 'speaking') {
+              continuousVadRef.current.setEndSilenceMs(HANDS_FREE_END_SILENCE_MS);
+            }
+          },
           onUtteranceCaptured: async (rawSamples, rawRate) => {
             continuousVadRef.current.setPaused(true);
             setHandsFreeFeedback({
@@ -633,7 +702,11 @@ export default function App() {
                   it.id === targetId
                     ? {
                         ...it,
-                        status: overallPass ? 'approved' : 'needs_review',
+                        status: overallPass
+                          ? latestProject.settings.autoAdvanceOnPass
+                            ? 'approved'
+                            : 'recorded'
+                          : 'needs_review',
                         recording: meta,
                       }
                     : it,
@@ -645,9 +718,18 @@ export default function App() {
                   recognition && recognition.verdict !== 'unavailable'
                     ? `（一致率 ${recognition.similarity}%）`
                     : '';
+                if (!latestProject.settings.autoAdvanceOnPass) {
+                  setHandsFreeFeedback({
+                    type: 'ok',
+                    text: `${targetItem.id} を保存しました${simLabel} — Enter で OK・次へ / Space で取り直し`,
+                  });
+                  awaitingDecisionRef.current = true;
+                  playAfterSegmentRef.current = targetItem.id;
+                  return;
+                }
                 setHandsFreeFeedback({
                   type: 'ok',
-                  text: `✓ ${targetItem.id} を自動切り出し・保存しました${simLabel} → 次の原稿へ進みます`,
+                  text: `${targetItem.id} を自動切り出し・保存しました${simLabel} → 次の原稿へ進みます`,
                 });
                 if (idx < latestProject.items.length - 1) {
                   setCurrentIndex(idx + 1);
@@ -668,16 +750,33 @@ export default function App() {
                 } else if (recognition) {
                   reason = `一致率 ${recognition.similarity}%（合格ライン ${latestProject.settings.passThresholdPercent}%）— 認識:「${recognition.recognizedText}」`;
                 }
-                setHandsFreeFeedback({
-                  type: 'retry',
-                  text: `再挑戦してください — ${reason}`,
-                });
+                if (isPartialMatch(qualityOk, recognition)) {
+                  setHandsFreeFeedback({
+                    type: 'retry',
+                    text: `認識ズレ（一致率 ${recognition?.similarity}%）— 再生します。誤認識なら Enter で OK / Space で取り直し`,
+                  });
+                  awaitingDecisionRef.current = true;
+                  playAfterSegmentRef.current = targetItem.id;
+                } else {
+                  setHandsFreeFeedback({
+                    type: 'retry',
+                    text: `再挑戦してください — ${reason}`,
+                  });
+                }
               }
             } finally {
               if (!(projectRef.current.settings.enableSpeechCheck && speechSupported)) {
                 continuousSpeechRef.current.clearBuffer();
               }
-              continuousVadRef.current.setPaused(false);
+              if (awaitingDecisionRef.current) {
+                // Usable take captured: stop listening; Enter = OK & next, Space = retake.
+                stopHandsFreeRef.current();
+              } else {
+                continuousVadRef.current.setPaused(false);
+              }
+              const playId = playAfterSegmentRef.current;
+              playAfterSegmentRef.current = null;
+              if (playId) void playItemAudioRef.current(playId);
             }
           },
         },
@@ -696,6 +795,20 @@ export default function App() {
         cfg.recognitionLang,
         (text) => {
           setLiveTranscript(text);
+          // Once what was heard matches the script, close the take quickly.
+          const latest = projectRef.current;
+          const target = latest.items[safeIndexRef.current];
+          if (target && text) {
+            const ev = evaluateReadingAccuracy(
+              target.text,
+              target.reading,
+              text,
+              latest.settings.passThresholdPercent,
+            );
+            if (ev.verdict === 'pass') {
+              continuousVadRef.current.setEndSilenceMs(MATCHED_END_SILENCE_MS);
+            }
+          }
         },
         (errCode) => {
           setSpeechErrorCode(errCode);
@@ -734,15 +847,6 @@ export default function App() {
     }));
   }, [currentItem, isRecording, stopPlayback, folderHandle]);
 
-  // Retry immediately: discard & start recording right away
-  const handleRetryImmediate = useCallback(async () => {
-    if (isRecording) return;
-    if (currentItem?.recording) {
-      await handleDiscardRecording();
-    }
-    await startRecording();
-  }, [isRecording, currentItem, handleDiscardRecording, startRecording]);
-
   // Approve current item and jump to next
   const handleApproveAndNext = useCallback(() => {
     if (!currentItem?.recording || isRecording) return;
@@ -757,7 +861,11 @@ export default function App() {
       ),
     }));
     setCurrentIndex((idx) => Math.min(project.items.length - 1, idx + 1));
-  }, [currentItem, isRecording, stopPlayback, project.items.length]);
+    // Go straight into listening for the next script.
+    if (!handsFreeActiveRef.current && safeIndexRef.current < project.items.length - 1) {
+      void startHandsFree();
+    }
+  }, [currentItem, isRecording, stopPlayback, project.items.length, startHandsFree]);
 
   // Re-trim current item immediately when user adjusts silence sliders or toggles autoTrim
   const handleUpdateSilenceSettings = useCallback(
@@ -889,31 +997,35 @@ export default function App() {
       if (e.code === 'Space') {
         e.preventDefault();
         if (e.repeat) return;
-        if (project.settings.recordMode === 'hold') {
-          if (!isRecording) {
-            spaceHeldRef.current = true;
-            startRecording();
-          }
-        } else {
-          handleToggleRecord();
-        }
+        // Single recording mode: Space starts/stops listening. Takes are
+        // segmented by voice activity and closed early once the script matches.
+        if (isRecording) handleToggleRecord();
+        else handleToggleHandsFree();
         return;
       }
 
-      if (e.key === 'Enter') {
+      // Home-row keys (by physical key so they work with the Japanese IME on):
+      // J = record / retake, K = play, L = OK & next.
+      if (e.code === 'KeyJ') {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (isRecording) handleToggleRecord();
+        else handleToggleHandsFree();
+        return;
+      }
+      if (e.code === 'KeyK') {
+        e.preventDefault();
+        handleTogglePlay();
+        return;
+      }
+      if (e.code === 'KeyL' || e.key === 'Enter') {
         e.preventDefault();
         handleApproveAndNext();
         return;
       }
 
       const lower = e.key.toLowerCase();
-      if (lower === 'h') {
-        e.preventDefault();
-        handleToggleHandsFree();
-      } else if (lower === 'r') {
-        e.preventDefault();
-        handleRetryImmediate();
-      } else if (e.key === 'Backspace') {
+      if (e.key === 'Backspace') {
         e.preventDefault();
         handleDiscardRecording();
       } else if (lower === 'p') {
@@ -973,7 +1085,6 @@ export default function App() {
     stopRecording,
     handleToggleRecord,
     handleApproveAndNext,
-    handleRetryImmediate,
     handleDiscardRecording,
     handleTogglePlay,
     handleJumpNextUnrecorded,
@@ -1029,7 +1140,7 @@ export default function App() {
   return (
     <div
       className={`flex h-screen flex-col overflow-hidden ${
-        isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-900'
+        isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
       }`}
     >
       <Header
@@ -1055,6 +1166,46 @@ export default function App() {
           setProject((prev) => ({ ...prev, name, updatedAt: new Date().toISOString() }))
         }
       />
+
+      {/* Shortcut bar */}
+      <div
+        className={`hidden border-b px-4 py-1.5 text-[11px] sm:block ${
+          isDark
+            ? 'border-slate-800 bg-slate-900 text-slate-400'
+            : 'border-slate-200 bg-slate-50 text-slate-500'
+        }`}
+      >
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-start gap-x-4 gap-y-1">
+          <span>
+            <kbd className="rounded border border-slate-500/30 px-1 font-mono">J</kbd>{' '}
+            録音 / 取り直し
+          </span>
+          <span>
+            <kbd className="rounded border border-slate-500/30 px-1 font-mono">K</kbd>{' '}
+            再生
+          </span>
+          <span>
+            <kbd className="rounded border border-slate-500/30 px-1 font-mono">L</kbd>{' '}
+            OK・次へ
+          </span>
+          <span>
+            <kbd className="rounded border border-slate-500/30 px-1 font-mono">← / →</kbd>{' '}
+            前後移動
+          </span>
+          <span>
+            <kbd className="rounded border border-slate-500/30 px-1 font-mono">U</kbd>{' '}
+            次の未録音
+          </span>
+          <span>
+            <kbd className="rounded border border-slate-500/30 px-1 font-mono">T</kbd>{' '}
+            空白調整ON/OFF
+          </span>
+          <span>
+            <kbd className="rounded border border-slate-500/30 px-1 font-mono">?</kbd>{' '}
+            一覧
+          </span>
+        </div>
+      </div>
 
       {/* One-Click Reconnect Banner for Multi-Day Sessions */}
       {pendingReconnectHandle && !folderHandle && (
@@ -1141,7 +1292,6 @@ export default function App() {
               onToggleRecord={handleToggleRecord}
               onToggleHandsFree={handleToggleHandsFree}
               onTogglePlay={handleTogglePlay}
-              onRetryImmediate={handleRetryImmediate}
               onDiscardRecording={handleDiscardRecording}
               onApproveAndNext={handleApproveAndNext}
               onPrev={() => setCurrentIndex((i) => Math.max(0, i - 1))}
@@ -1164,58 +1314,10 @@ export default function App() {
         </main>
       </div>
 
-      {/* Persistent Shortcut Hint Footer */}
-      <footer
-        className={`hidden border-t px-4 py-2 text-[11px] sm:block ${
-          isDark
-            ? 'border-slate-800 bg-slate-950 text-slate-400'
-            : 'border-slate-200 bg-white text-slate-500'
-        }`}
-      >
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-center gap-x-5 gap-y-1">
-          <span>
-            <kbd className="rounded bg-slate-500/20 px-1.5 py-0.5 font-mono font-bold">H</kbd>{' '}
-            自動連続収録ON/OFF
-          </span>
-          <span>
-            <kbd className="rounded bg-slate-500/20 px-1.5 py-0.5 font-mono font-bold">Space</kbd>{' '}
-            録音開始/停止
-          </span>
-          <span>
-            <kbd className="rounded bg-slate-500/20 px-1.5 py-0.5 font-mono font-bold">Enter</kbd>{' '}
-            OK・次へ
-          </span>
-          <span>
-            <kbd className="rounded bg-slate-500/20 px-1.5 py-0.5 font-mono font-bold">R</kbd>{' '}
-            即やり直し
-          </span>
-          <span>
-            <kbd className="rounded bg-slate-500/20 px-1.5 py-0.5 font-mono font-bold">P</kbd>{' '}
-            再生/停止
-          </span>
-          <span>
-            <kbd className="rounded bg-slate-500/20 px-1.5 py-0.5 font-mono font-bold">← / →</kbd>{' '}
-            前後移動
-          </span>
-          <span>
-            <kbd className="rounded bg-slate-500/20 px-1.5 py-0.5 font-mono font-bold">U</kbd>{' '}
-            次の未録音
-          </span>
-          <span>
-            <kbd className="rounded bg-slate-500/20 px-1.5 py-0.5 font-mono font-bold">T</kbd>{' '}
-            空白調整ON/OFF
-          </span>
-          <span>
-            <kbd className="rounded bg-slate-500/20 px-1.5 py-0.5 font-mono font-bold">?</kbd>{' '}
-            一覧
-          </span>
-        </div>
-      </footer>
-
       {/* Toast Notification */}
       {toast && (
         <div
-          className={`fixed bottom-12 right-5 z-50 rounded-2xl border px-4 py-2.5 text-xs font-bold shadow-xl ${
+          className={`fixed bottom-5 right-5 z-50 rounded-md border px-4 py-2.5 text-xs font-bold shadow-xl ${
             toast.type === 'error'
               ? 'border-rose-500/50 bg-rose-950 text-rose-200'
               : toast.type === 'success'

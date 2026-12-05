@@ -3,7 +3,6 @@ import {
   FolderCheck,
   FolderOpen,
   Keyboard,
-  Mic,
   Moon,
   Settings,
   Sun,
@@ -46,18 +45,17 @@ export function Header({
 
   return (
     <header
-      className={`sticky top-0 z-20 border-b px-4 py-2.5 backdrop-blur-md ${
+      className={`sticky top-0 z-20 border-b px-4 py-2.5  ${
         isDark
-          ? 'border-slate-800 bg-slate-950/90 text-slate-100'
-          : 'border-slate-200 bg-white/90 text-slate-900'
+          ? 'border-slate-800 bg-slate-950 text-slate-100'
+          : 'border-slate-200 bg-white text-slate-900'
       }`}
     >
       <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3">
         {/* Left: Brand & Project Name */}
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-            <Mic className="h-5 w-5" />
-          </div>
+          <span className="text-sm font-semibold tracking-tight">KoeDeck</span>
+          <span className="h-5 w-px bg-slate-500/30" />
           <div>
             <div className="flex items-center gap-2">
               <input
@@ -65,7 +63,7 @@ export function Header({
                 value={project.name}
                 onChange={(e) => onRenameProject(e.target.value)}
                 aria-label="プロジェクト名"
-                className={`w-48 rounded px-1.5 py-0.5 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:w-60 ${
+                className={`w-48 rounded px-1.5 py-0.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500 sm:w-60 ${
                   isDark
                     ? 'bg-transparent text-white hover:bg-slate-800'
                     : 'bg-transparent text-slate-900 hover:bg-slate-100'
@@ -74,16 +72,16 @@ export function Header({
             </div>
             <div className="flex items-center gap-2 px-1.5 text-xs text-slate-400">
               <span>
-                完了 <strong className={isDark ? 'text-emerald-400' : 'text-emerald-600'}>{approved}</strong> / {total}
+                完了 <strong className="font-medium">{approved}</strong> / {total}
               </span>
               <span>(録音済 {recorded})</span>
               <div
-                className={`h-1.5 w-24 overflow-hidden rounded-full ${
+                className={`h-1 w-24 overflow-hidden rounded-full ${
                   isDark ? 'bg-slate-800' : 'bg-slate-200'
                 }`}
               >
                 <div
-                  className="h-full bg-emerald-500 transition-all duration-300"
+                  className="h-full bg-slate-500 transition-all duration-300"
                   style={{ width: `${pct}%` }}
                 />
               </div>
@@ -98,7 +96,7 @@ export function Header({
             <button
               type="button"
               onClick={onConnectFolder}
-              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
                 folderName
                   ? isDark
                     ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'

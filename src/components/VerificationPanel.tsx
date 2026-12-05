@@ -23,7 +23,7 @@ export function VerificationPanel({
   if (speechErrorMsg && !recording) {
     return (
       <div
-        className={`rounded-2xl border px-4 py-3 text-xs font-medium ${
+        className={`rounded-lg border px-4 py-3 text-xs font-medium ${
           isDark
             ? 'border-rose-500/50 bg-rose-950/40 text-rose-200'
             : 'border-rose-300 bg-rose-50 text-rose-800'
@@ -63,17 +63,17 @@ export function VerificationPanel({
   const timeLabel = new Date(recording.recordedAt).toTimeString().slice(0, 8);
 
   return (
-    <div className={`rounded-2xl border px-4 py-3 ${bannerStyles}`}>
+    <div className={`rounded-lg border px-4 py-3 ${bannerStyles}`}>
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {overall === 'pass' && <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />}
           {overall === 'warn' && <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400" />}
           {overall === 'fail' && <XCircle className="h-5 w-5 shrink-0 text-rose-400" />}
-          <span className="text-sm font-bold">
+          <span className="text-sm font-medium">
             {overall === 'pass' && 'OK — 登録できます（Enter で次へ）'}
-            {overall === 'warn' && 'もう少し — ズレを確認してやり直してください'}
-            {overall === 'fail' && 'NG — もう一度読み上げてください'}
+            {overall === 'warn' && '認識ズレあり — 聞いて誤認識なら Enter で OK / Space で取り直し'}
+            {overall === 'fail' && (quality.passed ? '不一致 — 聞いて誤認識なら Enter で OK / Space で取り直し' : 'NG — 音質に問題があります。もう一度読み上げてください')}
           </span>
           <span className="font-mono text-[11px] opacity-70">
             {takeCount > 0 ? `#${takeCount} ` : ''}
@@ -82,7 +82,7 @@ export function VerificationPanel({
         </div>
 
         {recognition && recognition.verdict !== 'unavailable' && (
-          <span className="font-mono text-base font-extrabold tabular-nums">
+          <span className="font-mono text-sm tabular-nums">
             一致率 {recognition.similarity}%
           </span>
         )}

@@ -38,6 +38,8 @@ export function WaveformView({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDark = theme === 'dark';
   const showLive = isRecording || handsFreeActive;
+  // Listening for a (re)take: show the live input, not the previous take.
+  const drawLive = showLive;
 
   // Calm peak-hold readout (updates every 250ms instead of noisy 60fps jitter)
   const [calmPeakDb, setCalmPeakDb] = useState<number | null>(null);
@@ -108,7 +110,7 @@ export function WaveformView({
     ctx.stroke();
 
     // Live oscilloscope while recording / hands-free listening
-    if (showLive && liveMetrics) {
+    if (drawLive && liveMetrics) {
       const wf = liveMetrics.waveform;
       const strokeColor = liveMetrics.clipping
         ? '#f43f5e'
@@ -338,7 +340,7 @@ export function WaveformView({
       }
     }
   }, [
-    showLive,
+    drawLive,
     handsFreeActive,
     handsFreeVadState,
     liveMetrics,
@@ -357,7 +359,7 @@ export function WaveformView({
 
   return (
     <div
-      className={`rounded-2xl border p-4 transition-colors ${
+      className={`rounded-lg border p-3 transition-colors ${
         isRecording || (handsFreeActive && handsFreeVadState === 'speaking')
           ? isDark
             ? 'border-rose-500/70 bg-rose-950/20'
@@ -378,18 +380,18 @@ export function WaveformView({
             {handsFreeActive ? (
               handsFreeVadState === 'speaking' ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-0.5 font-bold text-white">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
-                  発話検出・切り出し録音中
+                  <span className="h-2 w-2 rounded-full bg-white" />
+                  録音中
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-cyan-600 px-2.5 py-0.5 font-bold text-white">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
-                  ハンズフリー待機中（話し始めると自動録音）
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-500/50 px-2.5 py-0.5 font-medium">
+                  <span className="h-2 w-2 rounded-full bg-slate-400" />
+                  マイクON — 読み始めると録音します
                 </span>
               )
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-0.5 font-bold text-white">
-                <span className="h-2 w-2 animate-pulse rounded-full bg-white" />
+                <span className="h-2 w-2 rounded-full bg-white" />
                 REC {(recordingElapsedMs / 1000).toFixed(1)}s
               </span>
             )}
@@ -419,7 +421,7 @@ export function WaveformView({
           </div>
         ) : (
           <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>
-            Spaceキーまたは「自動連続収録 (H)」で収録を始めます
+            Space で録音待機 — 話し始めると自動で録音し、読み終わると自動で止まります
           </span>
         )}
 
@@ -449,7 +451,7 @@ export function WaveformView({
       {/* Waveform Canvas */}
       <div className="relative h-36 w-full overflow-hidden rounded-xl border border-slate-800/70">
         <canvas ref={canvasRef} className="block h-full w-full" />
-        {!showLive && (!peaks || peaks.length === 0) && (!waveformMax || waveformMax.length === 0) && (
+        {!drawLive && (!peaks || peaks.length === 0) && (!waveformMax || waveformMax.length === 0) && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-slate-500">
             未録音 — ここに正確な音声波形と発話区間・前後空白が表示されます
           </div>

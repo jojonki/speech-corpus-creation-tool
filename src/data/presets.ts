@@ -10,6 +10,30 @@ export interface PresetPack {
 
 export const PRESET_PACKS: PresetPack[] = [
   {
+    id: 'ja-agent',
+    name: 'AIエージェントへの指示（16文）',
+    description: 'コーディング・業務・対話でAIエージェントに話しかける想定の短い指示文',
+    lang: 'ja-JP',
+    items: [
+      { id: 'AGT_0001', text: 'リポジトリの最新の変更をプルしてください。', reading: 'りぽじとりのさいしんのへんこうをぷるしてください', category: '開発' },
+      { id: 'AGT_0002', text: 'このエラーの原因を調べて、修正案を出して。', reading: 'このえらーのげんいんをしらべて しゅうせいあんをだして', category: '開発' },
+      { id: 'AGT_0003', text: 'テストを全部実行して、失敗したものだけ教えて。', reading: 'てすとをぜんぶじっこうして しっぱいしたものだけおしえて', category: '開発' },
+      { id: 'AGT_0004', text: 'この関数をもっと読みやすくリファクタリングして。', reading: 'このかんすうをもっとよみやすくりふぁくたりんぐして', category: '開発' },
+      { id: 'AGT_0005', text: '変更内容をまとめてコミットしておいて。', reading: 'へんこうないようをまとめてこみっとしておいて', category: '開発' },
+      { id: 'AGT_0006', text: 'プルリクエストを作って、レビューを依頼してください。', reading: 'ぷるりくえすとをつくって れびゅーをいらいしてください', category: '開発' },
+      { id: 'AGT_0007', text: '開発サーバーを起動して、画面を確認して。', reading: 'かいはつさーばーをきどうして がめんをかくにんして', category: '開発' },
+      { id: 'AGT_0008', text: '昨日の会議の議事録を三行で要約して。', reading: 'きのうのかいぎのぎじろくをさんぎょうでようやくして', category: '業務' },
+      { id: 'AGT_0009', text: '来週の火曜日の午後に打ち合わせを入れておいて。', reading: 'らいしゅうのかようびのごごにうちあわせをいれておいて', category: '業務' },
+      { id: 'AGT_0010', text: 'このメールに丁寧な返信の下書きを作って。', reading: 'このめーるにていねいなへんしんのしたがきをつくって', category: '業務' },
+      { id: 'AGT_0011', text: '売上データをグラフにして、傾向を説明して。', reading: 'うりあげでーたをぐらふにして けいこうをせつめいして', category: '業務' },
+      { id: 'AGT_0012', text: 'この資料を英語に翻訳してください。', reading: 'このしりょうをえいごにほんやくしてください', category: '業務' },
+      { id: 'AGT_0013', text: 'ちょっと待って、今の作業はいったん止めて。', reading: 'ちょっとまって いまのさぎょうはいったんとめて', category: '対話' },
+      { id: 'AGT_0014', text: 'さっきの案のほうがいいから、元に戻して。', reading: 'さっきのあんのほうがいいから もとにもどして', category: '対話' },
+      { id: 'AGT_0015', text: 'その方針で進めていいよ。終わったら教えて。', reading: 'そのほうしんですすめていいよ おわったらおしえて', category: '対話' },
+      { id: 'AGT_0016', text: 'ほかに確認しておくべきことはある？', reading: 'ほかにかくにんしておくべきことはある', category: '対話' },
+    ],
+  },
+  {
     id: 'ja-starter',
     name: '日本語 基本収録セット（12文）',
     description: '音素バランス・日常会話・疑問文・感嘆文をまんべんなく含むスターター原稿',
@@ -123,3 +147,6 @@ export const PRESET_PACKS: PresetPack[] = [
     ],
   },
 ];
+
+/** Bump to force a one-time reset of saved projects to the default script. */
+export const DEFAULT_SCRIPT_VERSION = 2;

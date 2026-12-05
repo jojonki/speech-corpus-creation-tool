@@ -123,6 +123,7 @@ export interface CorpusProject {
   updatedAt: string;
   items: CorpusItem[];
   settings: CorpusSettings;
+  scriptVersion?: number;
 }
 
 export const DEFAULT_SETTINGS: CorpusSettings = {

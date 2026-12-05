@@ -74,6 +74,11 @@ export class ContinuousVadRecorder {
     }
   }
 
+  /** Change how long trailing silence must last before the take is closed. */
+  setEndSilenceMs(ms: number): void {
+    this.endSilenceMs = ms;
+  }
+
   setSilenceThresholdDb(db: number): void {
     this.thresholdAmp = Math.pow(10, db / 20);
   }
