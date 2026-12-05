@@ -75,7 +75,7 @@ const PARTIAL_MATCH_MIN_SIMILARITY = 50;
 /** Pause allowed inside a take before it is closed (script not yet matched). */
 const HANDS_FREE_END_SILENCE_MS = 1300;
 /** Pause that closes the take once recognition matches the script. */
-const MATCHED_END_SILENCE_MS = 350;
+const MATCHED_END_SILENCE_MS = 550;
 function isPartialMatch(
   qualityOk: boolean,
   recognition: { verdict: string; similarity: number } | undefined,

@@ -16,6 +16,8 @@ export interface ProcessAudioResult {
 }
 
 const FRAME_MS = 10;
+const ONSET_GUARD_MS = 40;
+const RELEASE_GUARD_MS = 150;
 const FADE_MS = 12;
 
 export function amplitudeToDb(amp: number): number {
@@ -67,9 +69,15 @@ export function processRecordedAudio(
   }
 
   const speechDetected = firstSpeechFrame !== -1 && lastSpeechFrame !== -1;
-  const speechStartSample = speechDetected ? firstSpeechFrame * frameSize : 0;
+  // Energy-based detection misses soft onsets and quiet endings (devoiced
+  // vowels, breathy/whispered tails), so widen the detected region a little.
+  const onsetGuard = Math.round((ONSET_GUARD_MS / 1000) * sampleRate);
+  const releaseGuard = Math.round((RELEASE_GUARD_MS / 1000) * sampleRate);
+  const speechStartSample = speechDetected
+    ? Math.max(0, firstSpeechFrame * frameSize - onsetGuard)
+    : 0;
   const speechEndSample = speechDetected
-    ? Math.min(rawSamples.length, (lastSpeechFrame + 1) * frameSize)
+    ? Math.min(rawSamples.length, (lastSpeechFrame + 1) * frameSize + releaseGuard)
     : rawSamples.length;
 
   const speechStartMs = (speechStartSample / sampleRate) * 1000;
@@ -93,15 +101,10 @@ export function processRecordedAudio(
     const totalLen = leadSamples + speechLen + trailSamples;
     outputSamples = new Float32Array(totalLen);
 
-    // Pull natural room tone / edge audio if available up to 40ms around speech,
-    // and pad the remainder with clean silence + smooth fade to prevent clicks.
-    const naturalEdgeSamples = Math.round((0.035) * sampleRate);
-    const naturalPre = Math.min(naturalEdgeSamples, leadSamples, speechStartSample);
-    const naturalPost = Math.min(
-      naturalEdgeSamples,
-      trailSamples,
-      rawSamples.length - speechEndSample,
-    );
+    // Keep the real recorded audio for the padding (room tone and any quiet
+    // tail of the voice); only pad with digital silence if the take is too short.
+    const naturalPre = Math.min(leadSamples, speechStartSample);
+    const naturalPost = Math.min(trailSamples, rawSamples.length - speechEndSample);
 
     const copyStart = speechStartSample - naturalPre;
     const copyEnd = speechEndSample + naturalPost;

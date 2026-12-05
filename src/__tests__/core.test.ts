@@ -48,9 +48,9 @@ describe('Silence Trimmer & Quality Check', () => {
     expect(result.trimBounds.speechDetected).toBe(true);
     expect(result.trimBounds.leadingSilenceMs).toBe(150);
     expect(result.trimBounds.trailingSilenceMs).toBe(200);
-    // Expected ~850ms (150ms + 500ms + 200ms)
-    expect(result.trimBounds.trimmedDurationMs).toBeGreaterThanOrEqual(800);
-    expect(result.trimBounds.trimmedDurationMs).toBeLessThanOrEqual(920);
+    // Expected ~1040ms: 150ms + (40ms onset guard + 500ms tone + 150ms release guard) + 200ms
+    expect(result.trimBounds.trimmedDurationMs).toBeGreaterThanOrEqual(990);
+    expect(result.trimBounds.trimmedDurationMs).toBeLessThanOrEqual(1100);
     expect(result.quality.passed).toBe(true);
   });
 
