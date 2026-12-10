@@ -2,6 +2,10 @@
 
 ![screenshot](docs/screenshot.png)
 
+録音の流れ（マイクON → 話し始めで録音 → 認識が合ったら自動停止 → 前後の空白をトリムして判定）:
+
+![demo](docs/demo.gif)
+
 Win / Mac のブラウザ（Chrome / Edge 推奨）で動作する、音声コーパス作成・収録支援 Web アプリケーションです。
 
 ## 主な機能
