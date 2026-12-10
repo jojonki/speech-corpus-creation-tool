@@ -1,7 +1,5 @@
 # speech-corpus-creation-tool
 
-![screenshot](docs/screenshot.png)
-
 録音の流れ（マイクON → 話し始めで録音 → 認識が合ったら自動停止 → 前後の空白をトリムして判定）:
 
 ![demo](docs/demo.gif)
