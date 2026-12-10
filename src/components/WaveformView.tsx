@@ -6,6 +6,9 @@ interface WaveformViewProps {
   isRecording: boolean;
   handsFreeActive?: boolean;
   handsFreeVadState?: 'listening' | 'speaking';
+  triggerMode?: 'auto' | 'manual';
+  recordMode?: 'toggle' | 'hold';
+  silenceThresholdDb?: number;
   liveMetrics: LiveAudioMetrics | null;
   recordingElapsedMs: number;
   liveTranscript: string;
@@ -23,6 +26,9 @@ export function WaveformView({
   isRecording,
   handsFreeActive = false,
   handsFreeVadState = 'listening',
+  triggerMode = 'auto',
+  recordMode = 'toggle',
+  silenceThresholdDb = -38,
   liveMetrics,
   recordingElapsedMs,
   liveTranscript,
@@ -353,9 +359,17 @@ export function WaveformView({
     isDark,
   ]);
 
-  const meterPercent = liveMetrics
-    ? Math.max(0, Math.min(100, ((liveMetrics.db + 60) / 60) * 100))
-    : 0;
+  const dbToPercent = (db: number) =>
+    Math.max(0, Math.min(100, ((db + 75) / 75) * 100));
+
+  const meterPercent = liveMetrics ? dbToPercent(liveMetrics.db) : 0;
+  const vadMeterPercent =
+    handsFreeActive && liveMetrics?.vadDb !== undefined
+      ? dbToPercent(liveMetrics.vadDb)
+      : null;
+  const thresholdPercent = handsFreeActive
+    ? dbToPercent(liveMetrics?.thresholdDb ?? silenceThresholdDb)
+    : null;
 
   return (
     <div
@@ -421,28 +435,61 @@ export function WaveformView({
           </div>
         ) : (
           <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>
-            Space で録音待機 — 話し始めると自動で録音し、読み終わると自動で止まります
+            {triggerMode === 'manual'
+              ? recordMode === 'hold'
+                ? '手動（長押し）— J / Space を押している間だけ録音します（ウィスパー声向け）'
+                : '手動録音 — J / Space で開始、もう一度押して停止（小声・ウィスパー声でも確実に録音）'
+              : 'Space / J で録音待機 — 話し始めると自動で録音し、読み終わると自動で止まります'}
           </span>
         )}
 
         {/* Live VU Meter bar while recording or hands-free listening */}
         {showLive && (
           <div className="flex items-center gap-2">
+            {handsFreeActive && liveMetrics?.thresholdDb !== undefined && (
+              <span
+                className={`font-mono text-[11px] tabular-nums ${
+                  isDark ? 'text-slate-400' : 'text-slate-500'
+                }`}
+                title="現在有効な発話検出しきい値（帯域RMS）"
+              >
+                しきい値 {Math.round(liveMetrics.thresholdDb)}dB
+              </span>
+            )}
             <div
-              className={`h-2.5 w-32 overflow-hidden rounded-full ${
+              className={`relative h-2.5 w-36 overflow-hidden rounded-full ${
                 isDark ? 'bg-slate-800' : 'bg-slate-200'
               }`}
             >
               <div
                 className={`h-full transition-all duration-75 ${
-                  meterPercent > 88
-                    ? 'bg-rose-500'
-                    : meterPercent > 65
-                      ? 'bg-amber-400'
-                      : 'bg-emerald-400'
+                  handsFreeActive
+                    ? 'bg-slate-500/45'
+                    : meterPercent > 88
+                      ? 'bg-rose-500'
+                      : meterPercent > 65
+                        ? 'bg-amber-400'
+                        : 'bg-emerald-400'
                 }`}
                 style={{ width: `${meterPercent}%` }}
               />
+              {vadMeterPercent !== null && (
+                <div
+                  className={`absolute inset-y-0 left-0 transition-all duration-75 ${
+                    handsFreeVadState === 'speaking'
+                      ? 'bg-rose-500'
+                      : 'bg-cyan-400'
+                  }`}
+                  style={{ width: `${vadMeterPercent}%` }}
+                />
+              )}
+              {thresholdPercent !== null && (
+                <div
+                  className="absolute inset-y-0 w-0.5 bg-amber-300 shadow"
+                  style={{ left: `${thresholdPercent}%` }}
+                  title="発話検出しきい値"
+                />
+              )}
             </div>
           </div>
         )}

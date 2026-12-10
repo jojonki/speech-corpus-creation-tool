@@ -101,11 +101,13 @@ export interface CorpusSettings {
   autoPlayAfterRecord: boolean;
   /** Automatically approve & advance when quality + recognition pass */
   autoAdvanceOnPass: boolean;
-  /** Recording input mode: toggle (press Space) or hold (hold Space) */
+  /** Recording trigger mode: auto (voice-triggered VAD) or manual (key/button start & stop) */
+  triggerMode: 'auto' | 'manual';
+  /** Manual recording input mode: toggle (press key) or hold (hold key) */
   recordMode: 'toggle' | 'hold';
   /** Selected audio input deviceId (empty = default) */
   deviceId: string;
-  /** Real-time microphone input gain in dB (-6 .. +24) */
+  /** Real-time microphone input gain in dB (-6 .. +36) */
   inputGainDb: number;
   /** Enable browser Auto Gain Control (AGC) */
   autoGainControl: boolean;
@@ -124,6 +126,8 @@ export interface CorpusProject {
   items: CorpusItem[];
   settings: CorpusSettings;
   scriptVersion?: number;
+  /** Preset pack ids the current script came from (used for the ZIP file name). */
+  presetIds?: string[];
 }
 
 export const DEFAULT_SETTINGS: CorpusSettings = {
@@ -137,6 +141,7 @@ export const DEFAULT_SETTINGS: CorpusSettings = {
   passThresholdPercent: 85,
   autoPlayAfterRecord: false,
   autoAdvanceOnPass: false,
+  triggerMode: 'auto',
   recordMode: 'toggle',
   deviceId: '',
   inputGainDb: 6,

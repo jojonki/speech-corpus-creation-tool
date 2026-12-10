@@ -43,16 +43,42 @@ export function processRecordedAudio(
   const frameCount = Math.ceil(rawSamples.length / frameSize);
   const thresholdAmp = dbToAmplitude(options.silenceThresholdDb);
 
-  // Compute RMS per 10ms frame
+  // Compute speech-band (280 Hz HPF sidechain) RMS per 10ms frame so low-frequency
+  // room hum doesn't mask quiet whisper boundaries. Recorded output stays untouched.
+  const rc = 1 / (2 * Math.PI * 280);
+  const dt = 1 / Math.max(1, sampleRate);
+  const hpfAlpha = rc / (rc + dt);
+  let hpfPrevIn = 0;
+  let hpfPrevOut = 0;
+
   const frameRms = new Float32Array(frameCount);
+  let maxFrameRms = 0;
   for (let f = 0; f < frameCount; f++) {
     const start = f * frameSize;
     const end = Math.min(rawSamples.length, start + frameSize);
     let sumSq = 0;
     for (let i = start; i < end; i++) {
-      sumSq += rawSamples[i] * rawSamples[i];
+      const x = rawSamples[i];
+      const y = hpfAlpha * (hpfPrevOut + x - hpfPrevIn);
+      hpfPrevIn = x;
+      hpfPrevOut = y;
+      sumSq += y * y;
     }
-    frameRms[f] = Math.sqrt(sumSq / Math.max(1, end - start));
+    const rms = Math.sqrt(sumSq / Math.max(1, end - start));
+    frameRms[f] = rms;
+    if (rms > maxFrameRms) maxFrameRms = rms;
+  }
+
+  // Estimate room noise floor from the quietest 15% of frames so low thresholds
+  // (e.g. -60 dB for whisper) still trim leading/trailing room tone accurately.
+  let effectiveThreshold = thresholdAmp;
+  if (frameCount >= 10) {
+    const sorted = Array.from(frameRms).sort((a, b) => a - b);
+    const floorIdx = Math.floor(sorted.length * 0.15);
+    const noiseFloor = sorted[floorIdx];
+    if (maxFrameRms >= noiseFloor * 1.6) {
+      effectiveThreshold = Math.max(thresholdAmp, noiseFloor * 1.5);
+    }
   }
 
   // Require at least 2 consecutive frames (20ms) above threshold to avoid single-click triggers
@@ -60,23 +86,32 @@ export function processRecordedAudio(
   let lastSpeechFrame = -1;
   for (let f = 0; f < frameCount; f++) {
     const active =
-      frameRms[f] >= thresholdAmp &&
-      (f + 1 < frameCount ? frameRms[f + 1] >= thresholdAmp * 0.7 : true);
+      frameRms[f] >= effectiveThreshold &&
+      (f + 1 < frameCount ? frameRms[f + 1] >= effectiveThreshold * 0.7 : true);
     if (active) {
       if (firstSpeechFrame === -1) firstSpeechFrame = f;
       lastSpeechFrame = f;
     }
   }
 
-  const speechDetected = firstSpeechFrame !== -1 && lastSpeechFrame !== -1;
+  const rawPeak = rawSamples.reduce((m, s) => {
+    const a = Math.abs(s);
+    return a > m ? a : m;
+  }, 0);
+  // In manual raw mode (autoTrim=false), treat any non-silent audio (>-75 dBFS)
+  // as valid speech so ultra-quiet whisper takes aren't falsely flagged as no_speech.
+  const thresholdDetected = firstSpeechFrame !== -1 && lastSpeechFrame !== -1;
+  const speechDetected = options.autoTrim
+    ? thresholdDetected
+    : thresholdDetected || rawPeak > dbToAmplitude(-75);
   // Energy-based detection misses soft onsets and quiet endings (devoiced
   // vowels, breathy/whispered tails), so widen the detected region a little.
   const onsetGuard = Math.round((ONSET_GUARD_MS / 1000) * sampleRate);
   const releaseGuard = Math.round((RELEASE_GUARD_MS / 1000) * sampleRate);
-  const speechStartSample = speechDetected
+  const speechStartSample = thresholdDetected
     ? Math.max(0, firstSpeechFrame * frameSize - onsetGuard)
     : 0;
-  const speechEndSample = speechDetected
+  const speechEndSample = thresholdDetected
     ? Math.min(rawSamples.length, (lastSpeechFrame + 1) * frameSize + releaseGuard)
     : rawSamples.length;
 
@@ -171,6 +206,7 @@ export function processRecordedAudio(
     sampleRate,
     speechDetected,
     speechDurationMs,
+    options.silenceThresholdDb,
   );
 
   return {
@@ -185,6 +221,7 @@ export function analyzeAudioQuality(
   sampleRate: number,
   speechDetected: boolean,
   speechDurationMs: number,
+  silenceThresholdDb = -38,
 ): QualityCheckResult {
   let peak = 0;
   let sumSq = 0;
@@ -226,7 +263,8 @@ export function analyzeAudioQuality(
     });
   }
 
-  if (speechDetected && peakDb < -24) {
+  const quietWarningDb = Math.min(-24, silenceThresholdDb + 12);
+  if (speechDetected && peakDb < quietWarningDb) {
     issues.push({
       code: 'too_quiet',
       severity: 'warning',

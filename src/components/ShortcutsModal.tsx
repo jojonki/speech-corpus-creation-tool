@@ -6,8 +6,8 @@ interface ShortcutsModalProps {
 }
 
 const SHORTCUTS = [
-  { keys: ['J', 'Space'], desc: '録音 / 取り直し（話し始めで録音開始、読み終わると自動停止。前後の無音は自動トリム。聞き取り中に押すと中止）' },
-  { keys: ['L', 'Enter'], desc: 'OK として登録し、次の原稿へ進んでそのまま聞き取り開始' },
+  { keys: ['J', 'Space'], desc: '録音 / 取り直し（自動: 発話検出で開始・停止 / 手動: キーで開始・停止）' },
+  { keys: ['L', 'Enter'], desc: 'OK として登録し、次の原稿へ進む（自動モード時はそのまま聞き取り開始）' },
   { keys: ['Backspace'], desc: '現在の録音だけを破棄して待機状態に戻す' },
   { keys: ['K', 'P'], desc: '録音した音声を再生 / 停止' },
   { keys: ['←', '↑'], desc: '前の原稿へ移動' },

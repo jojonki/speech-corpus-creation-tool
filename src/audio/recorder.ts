@@ -4,6 +4,10 @@ export interface LiveAudioMetrics {
   db: number;
   clipping: boolean;
   waveform: Float32Array;
+  /** Optional VAD speech-band RMS level in dBFS (hands-free auto mode) */
+  vadDb?: number;
+  /** Optional current effective VAD trigger threshold in dBFS (hands-free auto mode) */
+  thresholdDb?: number;
 }
 
 export interface RecordedPcmResult {

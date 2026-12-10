@@ -114,7 +114,7 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
                 <input
                   type="range"
                   min={-6}
-                  max={24}
+                  max={36}
                   step={1}
                   value={settings.inputGainDb}
                   onChange={(e) => update('inputGainDb', Number(e.target.value))}
@@ -213,7 +213,7 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
               </div>
               <input
                 type="range"
-                min={-55}
+                min={-70}
                 max={-20}
                 step={1}
                 value={settings.silenceThresholdDb}
@@ -223,7 +223,7 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
                 className="w-full accent-sky-500"
               />
               <div className="mt-0.5 flex justify-between text-[11px] opacity-60">
-                <span>-55 dB（静かな部屋・小声も拾う）</span>
+                <span>-70 dB（ウィスパー・極小声も拾う）</span>
                 <span>-20 dB（雑音が大きい環境）</span>
               </div>
             </label>
@@ -302,30 +302,61 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
               <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-700/60 p-2.5 text-xs">
                 <input
                   type="radio"
-                  name="recordMode"
-                  checked={settings.recordMode === 'toggle'}
-                  onChange={() => update('recordMode', 'toggle')}
+                  name="triggerMode"
+                  checked={settings.triggerMode === 'auto'}
+                  onChange={() => update('triggerMode', 'auto')}
                   className="accent-indigo-500"
                 />
                 <div>
-                  <div className="font-bold">トグル方式（おすすめ）</div>
-                  <div className="opacity-70">Spaceで開始 → Spaceで停止</div>
+                  <div className="font-bold">自動トリガー（発話検出）</div>
+                  <div className="opacity-70">話し始めで録音開始・無音で自動停止</div>
                 </div>
               </label>
               <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-700/60 p-2.5 text-xs">
                 <input
                   type="radio"
-                  name="recordMode"
-                  checked={settings.recordMode === 'hold'}
-                  onChange={() => update('recordMode', 'hold')}
+                  name="triggerMode"
+                  checked={settings.triggerMode === 'manual'}
+                  onChange={() => update('triggerMode', 'manual')}
                   className="accent-indigo-500"
                 />
                 <div>
-                  <div className="font-bold">押しっぱなし方式</div>
-                  <div className="opacity-70">Space長押し中だけ録音</div>
+                  <div className="font-bold">手動録音（ウィスパー声向け）</div>
+                  <div className="opacity-70">発話検出を待たずキーで開始・停止</div>
                 </div>
               </label>
             </div>
+
+            {settings.triggerMode === 'manual' && (
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-700/60 p-2.5 text-xs">
+                  <input
+                    type="radio"
+                    name="recordMode"
+                    checked={settings.recordMode === 'toggle'}
+                    onChange={() => update('recordMode', 'toggle')}
+                    className="accent-indigo-500"
+                  />
+                  <div>
+                    <div className="font-bold">トグル方式（おすすめ）</div>
+                    <div className="opacity-70">J / Space で開始 → もう一度押して停止</div>
+                  </div>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-700/60 p-2.5 text-xs">
+                  <input
+                    type="radio"
+                    name="recordMode"
+                    checked={settings.recordMode === 'hold'}
+                    onChange={() => update('recordMode', 'hold')}
+                    className="accent-indigo-500"
+                  />
+                  <div>
+                    <div className="font-bold">押しっぱなし方式</div>
+                    <div className="opacity-70">J / Space 長押し中だけ録音</div>
+                  </div>
+                </label>
+              </div>
+            )}
 
             <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium">
               <input

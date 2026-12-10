@@ -151,7 +151,10 @@ export async function exportProjectZip(
   const a = document.createElement('a');
   const dateTag = new Date().toISOString().slice(0, 10);
   a.href = url;
-  a.download = `${sanitizeFileName(project.name || 'speech-corpus')}_${dateTag}.zip`;
+  const baseName = project.presetIds?.length
+    ? project.presetIds.join('+')
+    : project.name || 'speech-corpus';
+  a.download = `${sanitizeFileName(baseName)}_${dateTag}.zip`;
   document.body.appendChild(a);
   a.click();
   a.remove();

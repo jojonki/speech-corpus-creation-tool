@@ -33,7 +33,119 @@ registerProcessor('continuous-pcm-processor', ContinuousPcmProcessor);
 `;
 
 /**
- * Always-on PCM listener with pre-roll ring buffer and RMS-based VAD.
+ * Speech-band (280 Hz HPF sidechain) RMS tracker with time-based noise floor
+ * calibration and hysteresis. Keeps recorded PCM untouched while rejecting
+ * low-frequency room rumble so quiet whisper voices can trigger reliably.
+ */
+export class VadEnergyTracker {
+  private thresholdAmp: number;
+  private noiseFloorEma = 0.0005;
+  private calibratedMs = 0;
+  private smoothedRms = 0;
+  private hpfPrevIn = 0;
+  private hpfPrevOut = 0;
+  private lastEffectiveThreshold: number;
+
+  constructor(silenceThresholdDb: number) {
+    this.thresholdAmp = Math.pow(10, silenceThresholdDb / 20);
+    this.lastEffectiveThreshold = this.thresholdAmp;
+  }
+
+  setSilenceThresholdDb(db: number): void {
+    this.thresholdAmp = Math.pow(10, db / 20);
+  }
+
+  reset(): void {
+    this.noiseFloorEma = 0.0005;
+    this.calibratedMs = 0;
+    this.smoothedRms = 0;
+    this.hpfPrevIn = 0;
+    this.hpfPrevOut = 0;
+    this.lastEffectiveThreshold = this.thresholdAmp;
+  }
+
+  getLatestMetricsDb(): { vadDb: number; thresholdDb: number } {
+    const vadDb =
+      this.smoothedRms <= 1e-6 ? -100 : 20 * Math.log10(this.smoothedRms);
+    const thresholdDb =
+      this.lastEffectiveThreshold <= 1e-6
+        ? -100
+        : 20 * Math.log10(this.lastEffectiveThreshold);
+    return { vadDb, thresholdDb };
+  }
+
+  processChunk(
+    chunk: Float32Array,
+    sampleRate: number,
+    state: VadState,
+  ): { vadRms: number; effectiveThreshold: number; isActive: boolean } {
+    const len = Math.max(1, chunk.length);
+    const chunkMs = (len / Math.max(1, sampleRate)) * 1000;
+
+    // 1st-order high-pass filter (~280 Hz) on detection sidechain only
+    const rc = 1 / (2 * Math.PI * 280);
+    const dt = 1 / Math.max(1, sampleRate);
+    const hpfAlpha = rc / (rc + dt);
+
+    let sumSq = 0;
+    let prevIn = this.hpfPrevIn;
+    let prevOut = this.hpfPrevOut;
+    for (let i = 0; i < chunk.length; i++) {
+      const x = chunk[i];
+      const y = hpfAlpha * (prevOut + x - prevIn);
+      prevIn = x;
+      prevOut = y;
+      sumSq += y * y;
+    }
+    this.hpfPrevIn = prevIn;
+    this.hpfPrevOut = prevOut;
+
+    const rawRms = Math.sqrt(sumSq / len);
+    // Smooth over ~18ms so 128-sample (2.7ms) AudioWorklet chunks don't dip on zero crossings
+    const smoothCoeff = 1 - Math.exp(-chunkMs / 18);
+    this.smoothedRms =
+      this.calibratedMs === 0
+        ? rawRms
+        : this.smoothedRms + (rawRms - this.smoothedRms) * smoothCoeff;
+    const vadRms = this.smoothedRms;
+
+    // Time-based ambient noise floor tracking during listening
+    if (state === 'listening') {
+      if (this.calibratedMs < 250) {
+        const calAlpha = this.calibratedMs === 0 ? 1 : 1 - Math.exp(-chunkMs / 80);
+        this.noiseFloorEma =
+          this.noiseFloorEma + (vadRms - this.noiseFloorEma) * calAlpha;
+        this.calibratedMs += chunkMs;
+      } else if (vadRms < this.noiseFloorEma) {
+        // Recover downward moderately fast after transient mic bumps
+        const downAlpha = 1 - Math.exp(-chunkMs / 400);
+        this.noiseFloorEma =
+          this.noiseFloorEma + (vadRms - this.noiseFloorEma) * downAlpha;
+      } else if (vadRms < this.noiseFloorEma * 1.35) {
+        // Drift upward very slowly so a soft whisper onset never drags the floor up
+        const upAlpha = 1 - Math.exp(-chunkMs / 2500);
+        this.noiseFloorEma =
+          this.noiseFloorEma + (vadRms - this.noiseFloorEma) * upAlpha;
+      }
+    }
+
+    const effectiveThreshold = Math.max(
+      this.thresholdAmp,
+      this.noiseFloorEma * 1.8,
+    );
+    this.lastEffectiveThreshold = effectiveThreshold;
+
+    // Hysteresis: hold active down to 0.6x (-4.4 dB) while speaking so soft whispered syllables don't cut off
+    const activeThreshold =
+      state === 'speaking' ? effectiveThreshold * 0.6 : effectiveThreshold;
+    const isActive = vadRms >= activeThreshold;
+
+    return { vadRms, effectiveThreshold, isActive };
+  }
+}
+
+/**
+ * Always-on PCM listener with pre-roll ring buffer and speech-band RMS VAD.
  * Automatically segments each spoken utterance and delivers raw Float32 PCM.
  */
 export class ContinuousVadRecorder {
@@ -50,20 +162,18 @@ export class ContinuousVadRecorder {
   private running = false;
   private paused = false;
   private state: VadState = 'listening';
-  private thresholdAmp = 0.012;
+  private vadTracker = new VadEnergyTracker(-38);
   private endSilenceMs = 950;
   private minSpeechMs = 250;
   private maxSpeechMs = 12000;
   private preRollMs = 400;
-  private noiseFloorEma = 0.002;
-  private calibratedChunks = 0;
 
   private preRollChunks: Float32Array[] = [];
   private preRollSamples = 0;
   private utteranceChunks: Float32Array[] = [];
   private speechSamples = 0;
   private silenceSamples = 0;
-  private consecutiveActiveChunks = 0;
+  private consecutiveActiveSamples = 0;
 
   private callbacks: ContinuousVadCallbacks | null = null;
 
@@ -80,7 +190,7 @@ export class ContinuousVadRecorder {
   }
 
   setSilenceThresholdDb(db: number): void {
-    this.thresholdAmp = Math.pow(10, db / 20);
+    this.vadTracker.setSilenceThresholdDb(db);
   }
 
   /** Pause utterance capture briefly while processing/saving */
@@ -97,12 +207,11 @@ export class ContinuousVadRecorder {
   ): Promise<void> {
     if (this.running) return;
     this.callbacks = callbacks;
-    this.thresholdAmp = Math.pow(10, options.silenceThresholdDb / 20);
+    this.vadTracker.setSilenceThresholdDb(options.silenceThresholdDb);
+    this.vadTracker.reset();
     this.endSilenceMs = options.endSilenceMs ?? 950;
     this.minSpeechMs = options.minSpeechMs ?? 250;
     this.preRollMs = options.preRollMs ?? 400;
-    this.noiseFloorEma = 0.002;
-    this.calibratedChunks = 0;
     this.paused = false;
     this.resetUtteranceBuffer();
 
@@ -173,26 +282,7 @@ export class ContinuousVadRecorder {
     if (!this.running || this.paused || !this.audioCtx) return;
 
     const sampleRate = this.audioCtx.sampleRate;
-    let sumSq = 0;
-    for (let i = 0; i < chunk.length; i++) {
-      sumSq += chunk[i] * chunk[i];
-    }
-    const rms = Math.sqrt(sumSq / Math.max(1, chunk.length));
-
-    // Track ambient noise floor during listening so high mic gain never locks VAD in "speaking" forever
-    if (this.state === 'listening') {
-      if (this.calibratedChunks < 12) {
-        this.noiseFloorEma =
-          this.calibratedChunks === 0 ? rms : this.noiseFloorEma * 0.7 + rms * 0.3;
-        this.calibratedChunks++;
-      } else if (rms < this.noiseFloorEma * 1.8) {
-        this.noiseFloorEma = this.noiseFloorEma * 0.96 + rms * 0.04;
-      }
-    }
-
-    // Effective threshold is max(user threshold, ambient noise floor * 2.5)
-    const effectiveThreshold = Math.max(this.thresholdAmp, this.noiseFloorEma * 2.5);
-    const isActive = rms >= effectiveThreshold;
+    const { isActive } = this.vadTracker.processChunk(chunk, sampleRate, this.state);
 
     if (this.state === 'listening') {
       // Maintain rolling pre-roll buffer
@@ -208,19 +298,19 @@ export class ContinuousVadRecorder {
       }
 
       if (isActive) {
-        this.consecutiveActiveChunks++;
+        this.consecutiveActiveSamples += chunk.length;
         // Require ~30ms of speech energy to ignore tiny clicks
         const requiredSamples = Math.round(0.03 * sampleRate);
-        if (this.consecutiveActiveChunks * chunk.length >= requiredSamples) {
+        if (this.consecutiveActiveSamples >= requiredSamples) {
           this.utteranceChunks = [...this.preRollChunks];
-          this.speechSamples = this.consecutiveActiveChunks * chunk.length;
+          this.speechSamples = this.consecutiveActiveSamples;
           this.silenceSamples = 0;
           this.preRollChunks = [];
           this.preRollSamples = 0;
           this.setState('speaking');
         }
       } else {
-        this.consecutiveActiveChunks = 0;
+        this.consecutiveActiveSamples = 0;
       }
     } else {
       // Currently speaking
@@ -267,7 +357,7 @@ export class ContinuousVadRecorder {
     this.preRollSamples = 0;
     this.speechSamples = 0;
     this.silenceSamples = 0;
-    this.consecutiveActiveChunks = 0;
+    this.consecutiveActiveSamples = 0;
   }
 
   private setState(next: VadState) {
@@ -295,12 +385,15 @@ export class ContinuousVadRecorder {
       const rms = Math.sqrt(sumSq / buffer.length);
       const db = peak <= 1e-6 ? -100 : 20 * Math.log10(peak);
 
+      const { vadDb, thresholdDb } = this.vadTracker.getLatestMetricsDb();
       this.callbacks?.onMetrics?.({
         rms,
         peak,
         db,
         clipping: peak >= 0.98,
         waveform: new Float32Array(buffer),
+        vadDb,
+        thresholdDb,
       });
 
       this.rafId = requestAnimationFrame(tick);

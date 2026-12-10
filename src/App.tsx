@@ -67,6 +67,7 @@ function createDefaultProject(): CorpusProject {
     items: starter.items.map((it) => ({ ...it, status: 'pending' })),
     settings: { ...DEFAULT_SETTINGS },
     scriptVersion: DEFAULT_SCRIPT_VERSION,
+    presetIds: [starter.id],
   };
 }
 
@@ -143,7 +144,7 @@ export default function App() {
   const recordStartTimeRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
   const playRafRef = useRef<number | null>(null);
-  const spaceHeldRef = useRef<boolean>(false);
+  const holdKeyCodeRef = useRef<string | null>(null);
   const vadPausedForPlaybackRef = useRef<boolean>(false);
   // Hands-free: after a usable take, stop listening until the user decides (Enter / R).
   const awaitingDecisionRef = useRef<boolean>(false);
@@ -487,7 +488,7 @@ export default function App() {
           )
         : undefined;
 
-    const qualityOk = processed.quality.passed && processed.quality.issues.length === 0;
+    const qualityOk = processed.quality.passed;
     const speechOk = !recognition || recognition.verdict === 'pass';
     const overallPass = qualityOk && speechOk;
 
@@ -539,7 +540,9 @@ export default function App() {
       setCurrentIndex((idx) => Math.min(project.items.length - 1, idx + 1));
     } else if (
       project.settings.autoPlayAfterRecord ||
-      isPartialMatch(processed.quality.passed, recognition)
+      overallPass ||
+      isPartialMatch(processed.quality.passed, recognition) ||
+      (processed.quality.passed && recognition && !recognition.recognizedText)
     ) {
       playItemAudio(targetId);
     }
@@ -608,7 +611,7 @@ export default function App() {
           autoGainControl: cfg.autoGainControl,
           silenceThresholdDb: cfg.silenceThresholdDb,
           endSilenceMs: HANDS_FREE_END_SILENCE_MS,
-          minSpeechMs: 250,
+          minSpeechMs: 120,
           preRollMs: 400,
         },
         {
@@ -718,10 +721,10 @@ export default function App() {
                   recognition && recognition.verdict !== 'unavailable'
                     ? `（一致率 ${recognition.similarity}%）`
                     : '';
-                if (!latestProject.settings.autoAdvanceOnPass) {
+                if (!latestProject.settings.autoAdvanceOnPass || !recognition) {
                   setHandsFreeFeedback({
                     type: 'ok',
-                    text: `${targetItem.id} を保存しました${simLabel} — Enter で OK・次へ / Space で取り直し`,
+                    text: `${targetItem.id} を保存しました${simLabel} — 再生します。L で OK・次へ / J で取り直し`,
                   });
                   awaitingDecisionRef.current = true;
                   playAfterSegmentRef.current = targetItem.id;
@@ -750,10 +753,21 @@ export default function App() {
                 } else if (recognition) {
                   reason = `一致率 ${recognition.similarity}%（合格ライン ${latestProject.settings.passThresholdPercent}%）— 認識:「${recognition.recognizedText}」`;
                 }
-                if (isPartialMatch(qualityOk, recognition)) {
+                if (qualityOk && recognition && !recognition.recognizedText) {
+                  // Short or whispered words are often not recognised at all;
+                  // the audio may still be fine, so let the user judge by ear.
                   setHandsFreeFeedback({
                     type: 'retry',
-                    text: `認識ズレ（一致率 ${recognition?.similarity}%）— 再生します。誤認識なら Enter で OK / Space で取り直し`,
+                    text: '音声は録れましたが認識できませんでした — 再生します。問題なければ L で OK / J で取り直し',
+                  });
+                  awaitingDecisionRef.current = true;
+                  playAfterSegmentRef.current = targetItem.id;
+                } else if (qualityOk && recognition) {
+                  // Even when similarity is low (common for whisper voice),
+                  // stop and play back so the user can judge by ear.
+                  setHandsFreeFeedback({
+                    type: 'retry',
+                    text: `認識ズレ（一致率 ${recognition.similarity}%）— 再生します。誤認識なら L で OK / J で取り直し`,
                   });
                   awaitingDecisionRef.current = true;
                   playAfterSegmentRef.current = targetItem.id;
@@ -861,11 +875,25 @@ export default function App() {
       ),
     }));
     setCurrentIndex((idx) => Math.min(project.items.length - 1, idx + 1));
-    // Go straight into listening for the next script.
-    if (!handsFreeActiveRef.current && safeIndexRef.current < project.items.length - 1) {
-      void startHandsFree();
+    // Go straight into recording/listening for the next script so the user
+    // doesn't have to press L and then J every time.
+    if (safeIndexRef.current < project.items.length - 1) {
+      if (projectRef.current.settings.triggerMode === 'manual') {
+        if (projectRef.current.settings.recordMode !== 'hold') {
+          void startRecording();
+        }
+      } else if (!handsFreeActiveRef.current) {
+        void startHandsFree();
+      }
     }
-  }, [currentItem, isRecording, stopPlayback, project.items.length, startHandsFree]);
+  }, [
+    currentItem,
+    isRecording,
+    stopPlayback,
+    project.items.length,
+    startRecording,
+    startHandsFree,
+  ]);
 
   // Re-trim current item immediately when user adjusts silence sliders or toggles autoTrim
   const handleUpdateSilenceSettings = useCallback(
@@ -877,6 +905,10 @@ export default function App() {
       }
       if (patch.silenceThresholdDb !== undefined) {
         continuousVadRef.current.setSilenceThresholdDb(patch.silenceThresholdDb);
+      }
+      if (patch.triggerMode !== undefined && patch.triggerMode !== project.settings.triggerMode) {
+        if (handsFreeActiveRef.current) stopHandsFree();
+        if (isRecording) cancelRecording();
       }
       setProject((prev) => ({
         ...prev,
@@ -945,7 +977,7 @@ export default function App() {
         // Ignore decode errors on non-PCM blobs
       }
     },
-    [project.settings, currentItem, folderHandle],
+    [project.settings, currentItem, folderHandle, stopHandsFree, isRecording, cancelRecording],
   );
 
   // Jump to next unrecorded item
@@ -994,23 +1026,25 @@ export default function App() {
       if (showSettings || showImport || showShortcuts) return;
       if (isInputFocused(e.target)) return;
 
-      if (e.code === 'Space') {
+      if (e.code === 'Space' || e.code === 'KeyJ') {
         e.preventDefault();
         if (e.repeat) return;
-        // Single recording mode: Space starts/stops listening. Takes are
-        // segmented by voice activity and closed early once the script matches.
-        if (isRecording) handleToggleRecord();
-        else handleToggleHandsFree();
-        return;
-      }
-
-      // Home-row keys (by physical key so they work with the Japanese IME on):
-      // J = record / retake, K = play, L = OK & next.
-      if (e.code === 'KeyJ') {
-        e.preventDefault();
-        if (e.repeat) return;
-        if (isRecording) handleToggleRecord();
-        else handleToggleHandsFree();
+        if (project.settings.triggerMode === 'manual') {
+          if (handsFreeActive) {
+            stopHandsFree();
+          } else if (project.settings.recordMode === 'hold') {
+            if (!isRecording) {
+              holdKeyCodeRef.current = e.code;
+              void startRecording();
+            }
+          } else {
+            handleToggleRecord();
+          }
+        } else {
+          // Auto voice-triggered mode
+          if (isRecording) handleToggleRecord();
+          else handleToggleHandsFree();
+        }
         return;
       }
       if (e.code === 'KeyK') {
@@ -1052,11 +1086,11 @@ export default function App() {
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (
-        e.code === 'Space' &&
+        project.settings.triggerMode === 'manual' &&
         project.settings.recordMode === 'hold' &&
-        spaceHeldRef.current
+        holdKeyCodeRef.current === e.code
       ) {
-        spaceHeldRef.current = false;
+        holdKeyCodeRef.current = null;
         if (isRecording) {
           stopRecording();
         }
@@ -1075,6 +1109,7 @@ export default function App() {
     showShortcuts,
     isRecording,
     handsFreeActive,
+    project.settings.triggerMode,
     project.settings.recordMode,
     project.settings.autoTrim,
     project.items.length,
@@ -1095,6 +1130,7 @@ export default function App() {
     newItems: CorpusItem[],
     mode: 'append' | 'replace',
     lang?: 'ja-JP' | 'en-US',
+    presetId?: string,
   ) => {
     if (mode === 'replace') {
       await clearAllAudioFromDb();
@@ -1102,6 +1138,7 @@ export default function App() {
         ...prev,
         updatedAt: new Date().toISOString(),
         items: newItems,
+        presetIds: presetId ? [presetId] : undefined,
         settings: lang ? { ...prev.settings, recognitionLang: lang } : prev.settings,
       }));
       setCurrentIndex(0);
@@ -1117,6 +1154,10 @@ export default function App() {
           ...prev,
           updatedAt: new Date().toISOString(),
           items: [...prev.items, ...deduped],
+          presetIds:
+            presetId && !(prev.presetIds ?? []).includes(presetId)
+              ? [...(prev.presetIds ?? []), presetId]
+              : prev.presetIds,
         };
       });
     }
@@ -1333,13 +1374,20 @@ export default function App() {
       {showSettings && (
         <SettingsModal
           settings={project.settings}
-          onChange={(next) =>
+          onChange={(next) => {
+            recorderRef.current.setInputGainDb(next.inputGainDb);
+            continuousVadRef.current.setInputGainDb(next.inputGainDb);
+            continuousVadRef.current.setSilenceThresholdDb(next.silenceThresholdDb);
+            if (next.triggerMode !== project.settings.triggerMode) {
+              if (handsFreeActiveRef.current) stopHandsFree();
+              if (isRecording) cancelRecording();
+            }
             setProject((prev) => ({
               ...prev,
               updatedAt: new Date().toISOString(),
               settings: next,
-            }))
-          }
+            }));
+          }}
           onClose={() => setShowSettings(false)}
         />
       )}

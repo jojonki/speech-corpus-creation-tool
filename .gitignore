@@ -11,3 +11,12 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Recorded corpus data / exports (keep out of the repo)
+wavs/
+metadata.csv
+corpus-project.json
+*.zip
+# Saved copies of the web page
+KoeDeck*.html
+KoeDeck*_files/

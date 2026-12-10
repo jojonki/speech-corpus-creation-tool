@@ -193,6 +193,9 @@ export function RecordingStage({
         isRecording={isRecording}
         handsFreeActive={handsFreeActive}
         handsFreeVadState={handsFreeVadState}
+        triggerMode={settings.triggerMode}
+        recordMode={settings.recordMode}
+        silenceThresholdDb={settings.silenceThresholdDb}
         liveMetrics={liveMetrics}
         recordingElapsedMs={recordingElapsedMs}
         liveTranscript={liveTranscript}
@@ -223,9 +226,50 @@ export function RecordingStage({
         </button>
 
         <div className="flex flex-wrap items-center justify-center gap-2">
+          {/* Auto (VAD) / Manual (Whisper-safe) switch */}
+          <div
+            className={`inline-flex rounded-md border p-0.5 text-xs font-semibold ${
+              isDark
+                ? 'border-slate-800 bg-slate-900 text-slate-400'
+                : 'border-slate-200 bg-slate-100 text-slate-600'
+            }`}
+            title="自動: 発話検出で自動開始・停止 / 手動: J・Spaceで自分で開始・停止（ウィスパー声向け）"
+          >
+            <button
+              type="button"
+              onClick={() => onUpdateSilenceSettings({ triggerMode: 'auto' })}
+              className={`rounded px-2.5 py-1.5 transition ${
+                settings.triggerMode === 'auto'
+                  ? 'bg-indigo-600 text-white'
+                  : isDark
+                    ? 'hover:text-slate-200'
+                    : 'hover:text-slate-900'
+              }`}
+            >
+              自動
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSilenceSettings({ triggerMode: 'manual' })}
+              className={`rounded px-2.5 py-1.5 transition ${
+                settings.triggerMode === 'manual'
+                  ? 'bg-indigo-600 text-white'
+                  : isDark
+                    ? 'hover:text-slate-200'
+                    : 'hover:text-slate-900'
+              }`}
+            >
+              手動
+            </button>
+          </div>
+
           <button
             type="button"
-            onClick={isRecording ? onToggleRecord : onToggleHandsFree}
+            onClick={
+              settings.triggerMode === 'manual' || isRecording
+                ? onToggleRecord
+                : onToggleHandsFree
+            }
             className={`inline-flex items-center gap-2 rounded-md px-5 py-2.5 text-sm font-semibold text-white transition ${
               isRecording || (handsFreeActive && handsFreeVadState === 'speaking')
                 ? 'bg-rose-600 hover:bg-rose-500'
@@ -307,23 +351,63 @@ export function RecordingStage({
 
       {/* Audio & silence fine-tuning */}
       <div>
-        <button
-          type="button"
-          onClick={() => setShowAudioControls((v) => !v)}
-          className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-            isDark
-              ? 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
-              : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
-          }`}
-        >
-          <Sliders className="h-3.5 w-3.5" />
-          音声・前後空白を調整（ゲイン {settings.inputGainDb >= 0 ? `+${settings.inputGainDb}` : settings.inputGainDb}dB / 前 {settings.leadingSilenceMs}ms・後 {settings.trailingSilenceMs}ms）
-          {showAudioControls ? (
-            <ChevronUp className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5" />
-          )}
-        </button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setShowAudioControls((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+              isDark
+                ? 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+                : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-800'
+            }`}
+          >
+            <Sliders className="h-3.5 w-3.5" />
+            音声・しきい値・空白を調整（ゲイン {settings.inputGainDb >= 0 ? `+${settings.inputGainDb}` : settings.inputGainDb}dB / しきい値 {settings.silenceThresholdDb}dB / 前 {settings.leadingSilenceMs}ms・後 {settings.trailingSilenceMs}ms）
+            {showAudioControls ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const isWhisperPreset = settings.silenceThresholdDb <= -55;
+              if (isWhisperPreset) {
+                onUpdateSilenceSettings({
+                  triggerMode: 'auto',
+                  silenceThresholdDb: -38,
+                  inputGainDb: 6,
+                  autoTrim: true,
+                  enableSpeechCheck: true,
+                });
+              } else {
+                onUpdateSilenceSettings({
+                  triggerMode: 'manual',
+                  recordMode: 'toggle',
+                  silenceThresholdDb: -60,
+                  inputGainDb: 12,
+                  autoTrim: true,
+                  enableSpeechCheck: false,
+                  autoAdvanceOnPass: false,
+                });
+              }
+            }}
+            className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition ${
+              settings.silenceThresholdDb <= -55
+                ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25'
+                : isDark
+                  ? 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+            }`}
+            title="ウィスパー声向けの一括切替（手動停止・Lで次へ進むと自動で次の録音開始・しきい値-60dB・ゲイン+12dB・自動トリムON・認識チェックOFF）"
+          >
+            {settings.silenceThresholdDb <= -55
+              ? 'ウィスパー収録モード ON（戻す）'
+              : 'ウィスパー収録モードにする'}
+          </button>
+        </div>
 
         {showAudioControls && (
           <div
@@ -339,7 +423,7 @@ export function RecordingStage({
                 <input
                   type="range"
                   min={-6}
-                  max={24}
+                  max={36}
                   step={1}
                   value={settings.inputGainDb}
                   onChange={(e) =>
@@ -349,6 +433,26 @@ export function RecordingStage({
                 />
                 <span className="w-12 text-right font-mono font-bold text-emerald-400">
                   {settings.inputGainDb >= 0 ? `+${settings.inputGainDb}` : settings.inputGainDb} dB
+                </span>
+              </label>
+
+              <label className="flex items-center gap-2">
+                <span className="font-semibold">発話検出しきい値</span>
+                <input
+                  type="range"
+                  min={-70}
+                  max={-20}
+                  step={1}
+                  value={settings.silenceThresholdDb}
+                  onChange={(e) =>
+                    onUpdateSilenceSettings({
+                      silenceThresholdDb: Number(e.target.value),
+                    })
+                  }
+                  className="w-28 accent-cyan-500"
+                />
+                <span className="w-12 text-right font-mono font-bold text-cyan-400">
+                  {settings.silenceThresholdDb} dB
                 </span>
               </label>
 
@@ -362,6 +466,18 @@ export function RecordingStage({
                   className="h-4 w-4 accent-emerald-500"
                 />
                 録音後に音量均一化（-3 dB）
+              </label>
+
+              <label className="inline-flex cursor-pointer items-center gap-2 font-medium">
+                <input
+                  type="checkbox"
+                  checked={settings.enableSpeechCheck}
+                  onChange={(e) =>
+                    onUpdateSilenceSettings({ enableSpeechCheck: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-emerald-500"
+                />
+                読み上げ認識チェック
               </label>
             </div>
 

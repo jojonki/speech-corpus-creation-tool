@@ -71,9 +71,9 @@ export function VerificationPanel({
           {overall === 'warn' && <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400" />}
           {overall === 'fail' && <XCircle className="h-5 w-5 shrink-0 text-rose-400" />}
           <span className="text-sm font-medium">
-            {overall === 'pass' && 'OK — 登録できます（Enter で次へ）'}
-            {overall === 'warn' && '認識ズレあり — 聞いて誤認識なら Enter で OK / Space で取り直し'}
-            {overall === 'fail' && (quality.passed ? '不一致 — 聞いて誤認識なら Enter で OK / Space で取り直し' : 'NG — 音質に問題があります。もう一度読み上げてください')}
+            {overall === 'pass' && 'OK — 登録できます（L で次へ）'}
+            {overall === 'warn' && '認識ズレあり — 聞いて誤認識なら L で OK / J で取り直し'}
+            {overall === 'fail' && (quality.passed ? '不一致 — 聞いて誤認識なら L で OK / J で取り直し' : 'NG — 音質に問題があります。もう一度読み上げてください')}
           </span>
           <span className="font-mono text-[11px] opacity-70">
             {takeCount > 0 ? `#${takeCount} ` : ''}

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { VadEnergyTracker } from '../audio/continuousListener';
 import { processRecordedAudio } from '../audio/silenceTrimmer';
 import { decodeWav16, encodeWav16, resampleMono } from '../audio/wavEncoder';
 import { evaluateReadingAccuracy, normalizeForComparison } from '../speech/textMatcher';
@@ -68,6 +69,86 @@ describe('Silence Trimmer & Quality Check', () => {
     });
     expect(result.quality.passed).toBe(false);
     expect(result.quality.issues.some((i) => i.code === 'clipping')).toBe(true);
+  });
+
+  it('accepts quiet whisper audio in manual raw mode (autoTrim=false)', () => {
+    const sampleRate = 24000;
+    const raw = new Float32Array(sampleRate); // 1s
+    // Very soft whisper-level signal (~-50 dBFS peak)
+    for (let i = 4000; i < 20000; i++) {
+      raw[i] = Math.sin((2 * Math.PI * 1800 * i) / sampleRate) * 0.003;
+    }
+    const result = processRecordedAudio(raw, sampleRate, {
+      autoTrim: false,
+      leadingSilenceMs: 150,
+      trailingSilenceMs: 200,
+      silenceThresholdDb: -60,
+    });
+    expect(result.trimBounds.speechDetected).toBe(true);
+    expect(result.quality.passed).toBe(true);
+    expect(result.quality.issues.some((i) => i.code === 'no_speech')).toBe(false);
+  });
+
+  it('auto-trims quiet whisper speech cleanly even with low-frequency room hum', () => {
+    const sampleRate = 24000;
+    // 1.0s room hum + 0.6s whisper (2kHz @ -48 dBFS) + 1.0s room hum = 2.6s
+    const total = Math.round(sampleRate * 2.6);
+    const raw = new Float32Array(total);
+    for (let i = 0; i < total; i++) {
+      const hum = Math.sin((2 * Math.PI * 60 * i) / sampleRate) * 0.008;
+      const inWhisper = i >= sampleRate && i < Math.round(sampleRate * 1.6);
+      const whisper = inWhisper
+        ? Math.sin((2 * Math.PI * 2000 * i) / sampleRate) * 0.004
+        : 0;
+      raw[i] = hum + whisper;
+    }
+
+    const result = processRecordedAudio(raw, sampleRate, {
+      autoTrim: true,
+      leadingSilenceMs: 150,
+      trailingSilenceMs: 200,
+      silenceThresholdDb: -60,
+    });
+
+    expect(result.trimBounds.speechDetected).toBe(true);
+    expect(result.quality.passed).toBe(true);
+    // Should trim out ~2s of hum and keep ~1.14s (150 + 40 + 600 + 150 + 200)
+    expect(result.trimBounds.trimmedDurationMs).toBeGreaterThanOrEqual(1050);
+    expect(result.trimBounds.trimmedDurationMs).toBeLessThanOrEqual(1250);
+  });
+});
+
+describe('Whisper-capable VAD Energy Tracker', () => {
+  it('triggers on quiet high-frequency whisper even with low-frequency room rumble', () => {
+    const sampleRate = 48000;
+    const chunkSize = 128; // AudioWorklet render quantum
+    const tracker = new VadEnergyTracker(-58);
+
+    // 400ms of 60Hz room hum (~-40 dBFS)
+    let sampleIdx = 0;
+    for (let c = 0; c < 150; c++) {
+      const chunk = new Float32Array(chunkSize);
+      for (let i = 0; i < chunkSize; i++) {
+        chunk[i] = Math.sin((2 * Math.PI * 60 * sampleIdx++) / sampleRate) * 0.01;
+      }
+      tracker.processChunk(chunk, sampleRate, 'listening');
+    }
+
+    // Now add a quiet 2kHz whisper (~-48 dBFS) on top of the 60Hz hum
+    let triggered = false;
+    for (let c = 0; c < 40; c++) {
+      const chunk = new Float32Array(chunkSize);
+      for (let i = 0; i < chunkSize; i++) {
+        const hum = Math.sin((2 * Math.PI * 60 * sampleIdx) / sampleRate) * 0.01;
+        const whisper = Math.sin((2 * Math.PI * 2000 * sampleIdx) / sampleRate) * 0.004;
+        sampleIdx++;
+        chunk[i] = hum + whisper;
+      }
+      if (tracker.processChunk(chunk, sampleRate, 'listening').isActive) {
+        triggered = true;
+      }
+    }
+    expect(triggered).toBe(true);
   });
 });
 

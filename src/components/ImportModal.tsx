@@ -7,7 +7,12 @@ import type { CorpusItem } from '../types/corpus';
 interface ImportModalProps {
   existingCount: number;
   theme: 'dark' | 'light';
-  onImport: (items: CorpusItem[], mode: 'append' | 'replace', lang?: 'ja-JP' | 'en-US') => void;
+  onImport: (
+    items: CorpusItem[],
+    mode: 'append' | 'replace',
+    lang?: 'ja-JP' | 'en-US',
+    presetId?: string,
+  ) => void;
   onClose: () => void;
 }
 
@@ -210,6 +215,7 @@ export function ImportModal({
                         pack.items.map((it) => ({ ...it, status: 'pending' })),
                         'append',
                         pack.lang,
+                        pack.id,
                       );
                       onClose();
                     }}
@@ -228,6 +234,7 @@ export function ImportModal({
                         pack.items.map((it) => ({ ...it, status: 'pending' })),
                         'replace',
                         pack.lang,
+                        pack.id,
                       );
                       onClose();
                     }}
