@@ -28,7 +28,7 @@ export async function pickLocalFolder(): Promise<FileSystemDirectoryHandle | nul
   if (!window.showDirectoryPicker) return null;
   try {
     return await window.showDirectoryPicker({
-      id: 'koedeck-corpus-dir',
+      id: 'koedeck-corpus-dir', // internal picker id; kept so the last folder is remembered
       mode: 'readwrite',
       startIn: 'documents',
     });

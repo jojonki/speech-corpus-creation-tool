@@ -1,4 +1,4 @@
-# KoeDeck — 音声コーパス収録ツール
+# speech-corpus-creation-tool
 
 Win / Mac のブラウザ（Chrome / Edge 推奨）で動作する、音声コーパス作成・収録支援 Web アプリケーションです。
 

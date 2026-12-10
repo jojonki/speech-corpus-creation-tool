@@ -20,3 +20,5 @@ corpus-project.json
 # Saved copies of the web page
 KoeDeck*.html
 KoeDeck*_files/
+speech-corpus-creation-tool*.html
+speech-corpus-creation-tool*_files/

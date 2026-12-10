@@ -1,5 +1,6 @@
 import type { CorpusProject } from '../types/corpus';
 
+// Kept for compatibility: renaming would orphan data already saved in browsers.
 const DB_NAME = 'koedeck-corpus-db';
 const DB_VERSION = 1;
 const STORE_META = 'meta';

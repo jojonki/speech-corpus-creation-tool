@@ -54,7 +54,7 @@ export function Header({
       <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3">
         {/* Left: Brand & Project Name */}
         <div className="flex items-center gap-3">
-          <span className="text-sm font-semibold tracking-tight">KoeDeck</span>
+          <span className="text-sm font-semibold tracking-tight">speech-corpus-creation-tool</span>
           <span className="h-5 w-px bg-slate-500/30" />
           <div>
             <div className="flex items-center gap-2">
