@@ -1,5 +1,7 @@
 # speech-corpus-creation-tool
 
+![screenshot](docs/screenshot.png)
+
 Win / Mac のブラウザ（Chrome / Edge 推奨）で動作する、音声コーパス作成・収録支援 Web アプリケーションです。
 
 ## 主な機能
